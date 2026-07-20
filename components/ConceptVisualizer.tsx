@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Atom, Zap, Clipboard, Download, RefreshCw } from 'lucide-react';
-import { geminiService } from '../services/geminiService';
+import { sendMessage as aiServiceSendMessage } from "../services/aiService";
 import type { Settings } from '../types';
 
 interface ConceptVisualizerProps {
@@ -43,8 +43,28 @@ const ConceptVisualizer: React.FC<ConceptVisualizerProps> = ({ settings }) => {
         setResult(null);
 
         try {
-            const manimCode = await geminiService.generateManimCode(settings, concept);
-            setResult({ code: manimCode });
+            const prompt = `Generate complete runnable Python Manim (Community Edition) code for the following concept.
+
+Concept:
+${concept}
+
+Requirements:
+- Return ONLY Python code. No markdown, no explanations.
+- Do NOT include code fences.
+- The output must begin with Python imports or the Scene class definition.
+- The code must be complete and runnable.
+- Must include a Scene subclass named something inheriting from Scene.
+
+Return only the code.`;
+
+            const responseText = await aiServiceSendMessage(prompt);
+
+            const cleaned = responseText
+              .replace(/```python/gi, '')
+              .replace(/```/g, '')
+              .trim();
+
+            setResult({ code: cleaned });
         } catch (err: any) {
             console.error(err);
             setError(`An error occurred while generating the animation code: ${err.message}. Please try again.`);

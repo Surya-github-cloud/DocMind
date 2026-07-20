@@ -1,8 +1,8 @@
-
+  
 
 import React, { useState } from 'react';
 import { Brain, FileText, Check, X, RefreshCw, BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
-import { geminiService } from '../services/geminiService';
+import { sendMessage as aiServiceSendMessage } from '../services/aiService';
 import type { Quiz, QuizQuestion, Document, Settings } from '../types';
 
 interface QuizGeneratorProps {
@@ -53,11 +53,33 @@ const QuizGenerator: React.FC<QuizGeneratorProps> = ({ settings, documents, quiz
     setCurrentQuestionIndex(0);
 
     try {
-      const generatedData = await geminiService.generateQuizFromText(settings, textToProcess, title || 'Generated Quiz');
+      const quizTitle = title || 'Generated Quiz';
+
+      const shortPrompt = `You are DocMind. Using the document text below, generate EXACTLY 10 multiple-choice questions for a quiz titled "${quizTitle}".\n\nFor each question, return:\n- question (string)\n- options (array of exactly 4 strings)\n- correctAnswer (string that MUST be one of the 4 options)\n- explanation (string)\n\nReturn ONLY valid JSON (no markdown, no extra keys), in this exact array format:\n[\n  {"question":"...","options":["...","...","...","..."],"correctAnswer":"...","explanation":"..."},\n  ...\n]\n\nDOCUMENT TEXT:\n---\n${textToProcess}\n---`;
+
+      const responseText = await aiServiceSendMessage(shortPrompt);
+
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        throw new Error('Failed to parse AI JSON output');
+      }
+
+      const quizQuestions: QuizQuestion[] = Array.isArray(parsed)
+        ? parsed.map((item: any) => ({
+            questionText: String(item?.question ?? ''),
+            options: Array.isArray(item?.options) ? item.options.map((o: any) => String(o)) : ['', '', '', ''],
+            correctAnswer: String(item?.correctAnswer ?? ''),
+            explanation: String(item?.explanation ?? ''),
+          }))
+        : [];
+
       const newQuiz: Quiz = {
         id: Date.now(),
-        title: generatedData.title,
-        questions: generatedData.questions,
+        title: quizTitle,
+        questions: quizQuestions,
+
         completed: false,
         score: null,
         date: new Date().toISOString().split('T')[0],

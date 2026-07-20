@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Mic, RefreshCw, ChevronRight, Brain, ArrowLeft, Play, Pause, Square, Send, User } from 'lucide-react';
-import { geminiService } from '../services/geminiService';
+import { sendMessage as aiServiceSendMessage } from "../services/aiService";
 import type { AudioRecap, Document, RecapScriptLine, Settings } from '../types';
 
 interface AudioRecapGeneratorProps {
@@ -85,12 +85,47 @@ const AudioRecapGenerator: React.FC<AudioRecapGeneratorProps> = ({ settings, doc
     setIsLoading(true);
     setError(null);
     try {
-      const generatedData = await geminiService.generateAudioRecapScript(settings, textToProcess, title || 'Generated Recap');
+      const recapTitle = title || 'Generated Recap';
+
+      // Generate plain text recap only, then adapt into the existing RecapScriptLine[] format.
+      const prompt = `Generate a concise spoken recap of the provided document.
+
+Requirements:
+- conversational, educational, easy to listen to
+- preserve important facts
+- 2–5 minutes
+- return ONLY plain text
+- no markdown
+- no bullet points
+
+Document title (optional): ${recapTitle}
+
+Document:
+---
+${textToProcess}
+---`;
+
+      const recapText = await aiServiceSendMessage(prompt);
+
+      // Convert plain text into an alternating Alex/Ben dialogue script.
+      const lines = recapText
+        .replace(/```/g, '')
+        .split(/\n+/)
+        .map(l => l.trim())
+        .filter(Boolean);
+
+      const script: RecapScriptLine[] = lines.map((line, idx) => {
+        const speaker = idx % 2 === 0 ? 'Alex' : 'Ben';
+        return { speaker, dialogue: line };
+      });
+
+      const summary = recapText.slice(0, 220).trim();
+
       const newRecap: AudioRecap = {
         id: Date.now(),
-        title: generatedData.title,
-        summary: generatedData.summary,
-        script: generatedData.script,
+        title: recapTitle,
+        summary,
+        script,
         date: new Date().toISOString().split('T')[0],
         sourceText: textToProcess,
         sourceDocumentId: selectedDocId ? parseInt(selectedDocId) : undefined,
@@ -168,7 +203,37 @@ const AudioRecapGenerator: React.FC<AudioRecapGeneratorProps> = ({ settings, doc
         transcriptContainerRef.current?.scrollTo({ top: transcriptContainerRef.current.scrollHeight, behavior: 'smooth' });
     }, 100);
     
-    const answerLines = await geminiService.answerRecapQuestion(settings, activeRecap.sourceText, scriptWithQuestion, question);
+    const prompt = `Answer the user's question using ONLY the recap/document context below.
+
+Requirements:
+- return ONLY plain text (no markdown, no bullet points)
+- educational, concise, conversational
+- do not repeat the question
+
+Document/context:
+---
+${activeRecap.sourceText}
+---
+
+Recap script so far (optional context):
+---
+${scriptWithQuestion.map(l => `${l.speaker}: ${l.dialogue}`).join('\n')}
+---
+
+User question:
+${question}`;
+
+    const answerText = await aiServiceSendMessage(prompt);
+
+    const answerLines = answerText
+      .replace(/```/g, '')
+      .split(/\n+/)
+      .map(l => l.trim())
+      .filter(Boolean)
+      .map((line, idx) => {
+        const speaker: RecapScriptLine['speaker'] = (idx % 2 === 0) ? 'Alex' : 'Ben';
+        return { speaker, dialogue: line };
+      });
 
     setActiveRecap(recap => recap ? { ...recap, script: [...recap.script, ...answerLines] } : null);
 

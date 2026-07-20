@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { FileQuestion, ChevronDown, RefreshCw, Brain, Sparkles, FileText, AlertTriangle, X } from 'lucide-react';
-import { geminiService } from '../services/geminiService';
+import { sendMessage as aiServiceSendMessage } from '../services/aiService';
 import type { Document, QAItem, Settings } from '../types';
 
 interface PDFQAProps {
@@ -69,9 +69,38 @@ const PDFQA: React.FC<PDFQAProps> = ({ settings, documents }) => {
     setOpenAccordion(0);
     
     try {
-      const result = type === 'short'
-        ? await geminiService.generateShortQAFromText(settings, selectedDoc.content)
-        : await geminiService.generateLongQAFromText(settings, selectedDoc.content);
+      // Build an augmented prompt using the extracted PDF text.
+      // NOTE: geminiService is intentionally removed for this feature migration.
+
+      // Short Q&A prompt: must return EXACTLY N pairs.
+      const shortN = 5;
+      const longN = 3;
+
+      const questionCount = type === 'short' ? shortN : longN;
+
+      // Requirement: Return ONLY valid JSON array:
+      // [ { "question": "...", "answer": "..." }, ... ]
+      const prompt = type === 'short'
+        ? `Using the following document text, generate EXACTLY ${shortN} short question-answer pairs.\n\nRules:\n- Return ONLY valid JSON (no markdown, no comments).\n- Output must be an array of objects with keys: question, answer.\n- Each answer should be concise and directly supported by the text.\n\nDOCUMENT TEXT:\n---\n${selectedDoc.content}\n---\n`
+        : `Using the following document text, generate EXACTLY ${longN} detailed question-answer pairs.\n\nRules:\n- Return ONLY valid JSON (no markdown, no comments).\n- Output must be an array of objects with keys: question, answer.\n- Each answer should be detailed and directly supported by the text.\n\nDOCUMENT TEXT:\n---\n${selectedDoc.content}\n---\n`;
+
+      const responseText = await aiServiceSendMessage(prompt);
+
+      // Safely parse JSON response.
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch (jsonErr) {
+        throw new Error('Failed to parse AI JSON output');
+      }
+
+      const qaPairs = Array.isArray(parsed) ? parsed : [];
+
+      const result = qaPairs.map((item: any) => ({
+        question: String(item?.question ?? ''),
+        answer: String(item?.answer ?? '')
+      }));
+
 
       setGeneratedQA(prev => ({
           ...(prev || { short: [], long: [] }),

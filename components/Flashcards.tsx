@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Layers, RefreshCw, ChevronLeft, ChevronRight, ArrowLeft, Brain } from 'lucide-react';
-import { geminiService } from '../services/geminiService';
+import { sendMessage as aiServiceSendMessage } from '../services/aiService';
 import type { FlashcardSet, Document, Settings } from '../types';
 
 interface FlashcardsProps {
@@ -63,11 +63,39 @@ const Flashcards: React.FC<FlashcardsProps> = ({ settings, documents, flashcardS
     setError(null);
 
     try {
-      const generatedData = await geminiService.generateFlashcardsFromText(settings, textToProcess, title || 'Generated Flashcards');
+      const flashcardTitle = title || 'Generated Flashcards';
+
+      // Build prompt (must return ONLY valid JSON array of {front, back}).
+      const prompt = `Using the following document text, generate flashcards.\n\nReturn ONLY valid JSON (no markdown, no backticks, no extra keys).\n\nEach flashcard must contain:\n- front (string)\n- back (string)\n\nReturn an array of objects like:\n[\n  {"front":"...","back":"..."},\n  {"front":"...","back":"..."}\n]\n\nDOCUMENT TEXT:\n---\n${textToProcess}\n---`;
+
+      const responseText = await aiServiceSendMessage(prompt);
+
+      // Clean response (remove ```json fences if present)
+      const cleaned = responseText
+        .replace(/```json/gi, '')
+        .replace(/```/g, '')
+        .trim();
+
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch {
+        throw new Error('Failed to parse AI JSON output');
+      }
+
+      const cards = Array.isArray(parsed)
+        ? parsed.map((item: any, index: number) => ({
+            id: index,
+            question: String(item?.front ?? ''),
+            answer: String(item?.back ?? ''),
+          }))
+        : [];
+
       const newSet: FlashcardSet = {
         id: Date.now(),
-        title: generatedData.title,
-        cards: generatedData.cards.map((card, index) => ({...card, id: index})),
+        title: flashcardTitle,
+        cards: cards,
+
         date: new Date().toISOString().split('T')[0],
         sourceDocumentId: selectedDocId ? parseInt(selectedDocId) : undefined,
       };
