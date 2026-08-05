@@ -1,16 +1,28 @@
 
-
 import { GoogleGenAI, Type, Chat as GeminiChat } from "@google/genai";
 import type { QuizQuestion, Flashcard, RecapScriptLine, QAItem, MindMapNode, RevisionPoint, Settings } from '../types';
 
 const API_KEY = process.env.API_KEY;
 
-if (!API_KEY) {
-  // Don't throw error immediately, as user might be using Ollama
-  console.warn("API_KEY environment variable not set. Gemini provider will not work.");
+// Lazy initialization: only create GoogleGenAI instance when API key is available
+// This prevents the "An API Key must be set when running in a browser" crash
+// when the user intends to use Ollama instead of Gemini.
+let _aiInstance: GoogleGenAI | null = null;
+
+function getAi(): GoogleGenAI {
+  if (!_aiInstance) {
+    if (!API_KEY) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work. Either set GEMINI_API_KEY in your .env file or switch to Ollama in Settings.");
+    }
+    _aiInstance = new GoogleGenAI({ apiKey: API_KEY });
+  }
+  return _aiInstance;
 }
 
-const ai = new GoogleGenAI({ apiKey: API_KEY! });
+// Check if Gemini is available (key is set)
+function isGeminiAvailable(): boolean {
+  return !!API_KEY;
+}
 
 // This list should be kept in sync with the one in AIDiagramMaker.tsx
 const diagramTypesForAuto = [
@@ -74,8 +86,18 @@ export const geminiService = {
         systemInstruction += `\n\nWhen answering questions, your primary source of information should be the following document:\n\n---DOCUMENT START---\n${context}\n---DOCUMENT END---\n\nIf a question cannot be answered using the provided document, clearly state that the document does not contain the answer before providing a general response.`;
     }
 
-    return ai.chats.create({
-      model: settings.aiProvider === 'ollama' ? 'llama3' : 'gemini-2.5-flash',
+    if (settings.aiProvider === 'ollama') {
+      // For Ollama, the actual chat flow is handled by the AIChat component via aiService
+      // This returns a placeholder since Ollama chat is stateless here.
+      throw new Error("Ollama chat is handled via the backend AI router. Use aiService.sendMessage() instead.");
+    }
+
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work. Either set GEMINI_API_KEY in your .env file or switch to Ollama in Settings.");
+    }
+
+    return getAi().chats.create({
+      model: 'gemini-2.5-flash',
       config: {
         systemInstruction: systemInstruction,
       },
@@ -85,7 +107,10 @@ export const geminiService = {
   startYoutubeChat: (): GeminiChat => {
     // This feature is Gemini-only due to the googleSearch tool requirement.
     const systemInstruction = "You are a helpful AI assistant specialized in discussing YouTube videos. When the user provides a YouTube URL and a question, use Google Search to find information about the video (such as its title, uploader, and general topic). Use this information to answer the user's question. Synthesize the search results into a conversational response. Do not say that you cannot watch videos. Base your answer on the search results.";
-    return ai.chats.create({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+    return getAi().chats.create({
       model: 'gemini-2.5-flash',
       config: {
         systemInstruction: systemInstruction,
@@ -107,7 +132,11 @@ Return ONLY the quiz in the specified JSON format.`;
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -155,7 +184,11 @@ Return ONLY the flashcards in the specified JSON format. The question should be 
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -202,7 +235,11 @@ ${text}
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
     });
@@ -238,7 +275,11 @@ Return ONLY the result in the specified JSON format. The script should have at l
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -289,8 +330,12 @@ Provide a short, helpful answer from Alex and Ben. Return ONLY the answer as a v
         return ollamaGenerate(settings, prompt);
     }
 
+    if (!isGeminiAvailable()) {
+      return [{ speaker: 'Alex', dialogue: "Sorry, the Gemini API key is not configured." }];
+    }
+
     try {
-        const response = await ai.models.generateContent({
+        const response = await getAi().models.generateContent({
         model: "gemini-2.5-flash",
         contents: prompt,
         config: {
@@ -320,7 +365,11 @@ Return ONLY the Q&A pairs in the specified JSON format.`;
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -348,7 +397,11 @@ Return ONLY the Q&A pairs in the specified JSON format.`;
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -379,7 +432,11 @@ Return ONLY the result in the specified JSON format.`;
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -413,9 +470,13 @@ Return ONLY the result in the specified JSON format.`;
         return ollamaGenerateImage(settings, prompt, imageBase64);
     }
 
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
     const imagePart = { inlineData: { mimeType, data: imageBase64 } };
     const textPart = { text: prompt };
-    const response = await ai.models.generateContent({
+    const response = await getAi().models.generateContent({
       model: 'gemini-2.5-flash',
       contents: { parts: [imagePart, textPart] },
     });
@@ -437,7 +498,11 @@ Return ONLY the raw Python code. Do not include explanation or markdown fences.`
         return (codeBlockMatch && codeBlockMatch[2]) ? codeBlockMatch[2].trim() : rawText.trim();
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: 'gemini-2.5-flash',
       contents: prompt,
     });
@@ -474,7 +539,11 @@ ${text}
         return (codeBlockMatch && codeBlockMatch[2]) ? codeBlockMatch[2].trim() : rawText.trim();
     }
 
-    const response = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
     const rawText = response.text;
     const codeBlockMatch = rawText.match(/```(mermaid)?\n([\s\S]*?)\n```/);
     return (codeBlockMatch && codeBlockMatch[2]) ? codeBlockMatch[2].trim() : rawText.trim();
@@ -491,7 +560,11 @@ ${text}
         return ollamaGenerate(settings, prompt);
     }
 
-    const response = await ai.models.generateContent({
+    if (!isGeminiAvailable()) {
+      throw new Error("API_KEY environment variable not set. Gemini provider will not work.");
+    }
+
+    const response = await getAi().models.generateContent({
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -509,3 +582,4 @@ ${text}
     return JSON.parse(response.text);
   },
 };
+

@@ -1,127 +1,121 @@
 /**
- * Ollama Service (Placeholder)
- * ------------------------------------------------------------
- * This file intentionally does NOT connect to Ollama yet.
- * It exists to establish a clean extension point for later.
- */
-
-// Example shape for future implementation:
-// export async function generateWithOllama({ prompt, model }) { ... }
-
-/**
  * Ollama Service
  * ------------------------------------------------------------
- * Provides a server-side wrapper around the local Ollama REST API.
- * - Does NOT implement streaming yet.
- * - Can be extended later for tool-calling, vision, embeddings, etc.
+ * Server-side wrapper around the local Ollama REST API.
+ * Updated with:
+ * - Higher token limits (4096)
+ * - Reduced timeout (120s)
+ * - Retry logic with exponential backoff
+ * - Better error handling
  */
 
 import axios from 'axios';
+import { config } from '../config/config.js';
 
-const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-const DEFAULT_TIMEOUT_MS = 300000; // 5 minutes
-
-/**
- * Check if Ollama is reachable.
- */
-export async function checkOllama() {
-  try {
-    // /api/tags is lightweight.
-    await axios.get(`${OLLAMA_BASE_URL}/api/tags`, { timeout: 2000 });
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
+const OLLAMA_BASE_URL = config.OLLAMA_BASE_URL;
+const DEFAULT_TIMEOUT_MS = config.OLLAMA_TIMEOUT_MS;
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 2000;
 
 /**
- * Generate a response from Ollama.
- * @param {Object} params
- * @param {string} params.model - Ollama model name
- * @param {string} params.prompt - Prompt to send
+ * Check if Ollama is reachable with retry.
  */
-export async function generateWithOllama({ model, prompt }) {
-  const requestStart = Date.now();
-  console.log(`[ollama] request start - model=${model}`);
-
-  const timeoutMs = DEFAULT_TIMEOUT_MS;
-
-  try {
-    // Ollama /api/generate returns { response: string, ... }
-    // Configure generation options to support longer outputs (e.g. 10-question quizzes).
-    const res = await axios.post(
-      `${OLLAMA_BASE_URL}/api/generate`,
-      {
-        model,
-        prompt,
-        stream: false,
-        options: {
-          // Higher limits for long generations
-          num_predict: 1024,
-          // Keep defaults mostly safe; adjust as needed
-          temperature: 0.7,
-          top_p: 0.9,
-          // @ts-ignore - Ollama may accept keep_alive; harmless if unsupported
-          // keep_alive: '5m'
-        }
-      },
-      {
-        timeout: timeoutMs,
-        // Prevent axios from retrying or altering timeouts.
-        timeoutErrorMessage: `Ollama request timed out after ${timeoutMs}ms`
+export async function checkOllama(retries = 1) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      await axios.get(`${OLLAMA_BASE_URL}/api/tags`, { timeout: 3000 });
+      return true;
+    } catch (e) {
+      if (i < retries) {
+        await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
+        continue;
       }
-    );
-
-    const requestFinish = Date.now();
-    const totalMs = requestFinish - requestStart;
-    console.log(`[ollama] request finish - model=${model} - totalMs=${totalMs}`);
-
-    if (!res?.data) {
-      throw new Error('Malformed Ollama response');
+      return false;
     }
-
-    // Ensure response shape is at least consistent with frontend expectations.
-    // We must NOT change API response format.
-    if (typeof res.data.response !== 'string') {
-      throw new Error('Malformed Ollama response: missing `response` string');
-    }
-
-    return res.data;
-  } catch (e) {
-    const requestFinish = Date.now();
-    const totalMs = requestFinish - requestStart;
-
-    // Ollama unavailable
-    const msg = e?.message ? String(e.message) : String(e);
-
-    // timeout
-    if (/timeout/i.test(msg)) {
-      console.error(`[ollama] timeout - model=${model} - totalMs=${totalMs}`);
-      throw new Error(`Ollama timeout after ${timeoutMs}ms`);
-    }
-
-    // model not found / 404 from ollama
-    if (/(404|not found|model not found)/i.test(msg)) {
-      console.error(`[ollama] model not found - model=${model} - totalMs=${totalMs}`);
-      throw new Error(`Ollama model not found: ${model}`);
-    }
-
-    // Connection errors / refused
-    if (/ECONNREFUSED|ECONNRESET|Failed to fetch|network/i.test(msg)) {
-      console.error(`[ollama] unavailable - model=${model} - totalMs=${totalMs}`);
-      throw new Error('Ollama is unavailable');
-    }
-
-    // malformed response
-    if (/malformed/i.test(msg)) {
-      console.error(`[ollama] malformed response - model=${model} - totalMs=${totalMs}`);
-      throw new Error('Malformed Ollama response');
-    }
-
-    console.error(`[ollama] error - model=${model} - totalMs=${totalMs}`, e);
-    throw e instanceof Error ? e : new Error(msg);
   }
+  return false;
 }
 
+/**
+ * Wait for Ollama to be ready (model loading)
+ */
+export async function waitForOllama(maxWaitMs = 60000) {
+  const start = Date.now();
+  while (Date.now() - start < maxWaitMs) {
+    if (await checkOllama(0)) return true;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  return false;
+}
 
+/**
+ * Generate a response from Ollama with retry logic.
+ */
+export async function generateWithOllama({ model, prompt }, retries = MAX_RETRIES) {
+  const requestStart = Date.now();
+  const effectiveModel = model || config.OLLAMA_MODEL;
+  console.log(`[ollama] request start - model=${effectiveModel}`);
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await axios.post(
+        `${OLLAMA_BASE_URL}/api/generate`,
+        {
+          model: effectiveModel,
+          prompt,
+          stream: false,
+          options: {
+            num_predict: 4096,
+            temperature: 0.7,
+            top_p: 0.9,
+          }
+        },
+        {
+          timeout: DEFAULT_TIMEOUT_MS,
+          timeoutErrorMessage: `Ollama request timed out after ${DEFAULT_TIMEOUT_MS}ms`,
+        }
+      );
+
+      const totalMs = Date.now() - requestStart;
+      console.log(`[ollama] request finish - model=${effectiveModel} - totalMs=${totalMs}`);
+
+      if (!res?.data) {
+        throw new Error('Malformed Ollama response');
+      }
+      if (typeof res.data.response !== 'string') {
+        throw new Error('Malformed Ollama response: missing `response` string');
+      }
+
+      return res.data;
+    } catch (e) {
+      const msg = e?.message ? String(e.message) : String(e);
+      const totalMs = Date.now() - requestStart;
+
+      if (attempt < retries && (
+        /timeout|ECONNREFUSED|ECONNRESET|network|Failed to fetch/i.test(msg)
+      )) {
+        console.log(`[ollama] retry ${attempt + 1}/${retries} after ${msg}`);
+        await new Promise(r => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)));
+        continue;
+      }
+
+      // Map to user-friendly errors
+      if (/timeout/i.test(msg)) {
+        throw new Error(`Ollama timeout after ${DEFAULT_TIMEOUT_MS}ms`);
+      }
+      if (/(404|not found|model not found)/i.test(msg)) {
+        throw new Error(`Ollama model not found: ${effectiveModel}. Run: ollama pull ${effectiveModel}`);
+      }
+      if (/ECONNREFUSED|ECONNRESET|Failed to fetch|network/i.test(msg)) {
+        throw new Error('Ollama is unavailable. Make sure Ollama is running.');
+      }
+      if (/malformed/i.test(msg)) {
+        throw new Error('Ollama returned an invalid response.');
+      }
+
+      console.error(`[ollama] error - model=${effectiveModel} - totalMs=${totalMs}`, e);
+      throw e instanceof Error ? e : new Error(msg);
+    }
+  }
+}
 

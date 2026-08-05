@@ -1,6 +1,7 @@
 
 
 import React, { useState, useEffect } from 'react';
+import { authStorage } from './services/aiService';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
 import AIChat from './components/AIChat';
@@ -131,19 +132,36 @@ const initialStudyGroups: StudyGroup[] = [
 ];
 
 const App: React.FC = () => {
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  // Restore auth session from localStorage
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
+    return authStorage.isAuthenticated();
+  });
   const [authView, setAuthView] = useState<'login' | 'signup'>('login');
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   
-  const [settings, setSettings] = useState<Settings>({
-    language: 'English',
-    notifications: true,
-    autoSave: true,
-    studyReminders: false,
-    aiProvider: 'gemini',
-    ollamaEndpoint: 'http://localhost:11434',
+  const [settings, setSettings] = useState<Settings>(() => {
+    // Load user settings if logged in
+    const user = authStorage.getUser();
+    if (user?.settings) {
+      return {
+        language: user.settings.language || 'English',
+        notifications: user.settings.notifications !== undefined ? user.settings.notifications : true,
+        autoSave: user.settings.autoSave !== undefined ? user.settings.autoSave : true,
+        studyReminders: user.settings.studyReminders || false,
+        aiProvider: user.settings.aiProvider || 'gemini',
+        ollamaEndpoint: user.settings.ollamaEndpoint || 'http://localhost:11434',
+      };
+    }
+    return {
+      language: 'English',
+      notifications: true,
+      autoSave: true,
+      studyReminders: false,
+      aiProvider: 'gemini',
+      ollamaEndpoint: 'http://localhost:11434',
+    };
   });
   
   const [documents, setDocuments] = useState<Document[]>(initialDocuments);
@@ -183,6 +201,8 @@ const App: React.FC = () => {
   const handleLogin = () => setIsLoggedIn(true);
   const handleSignUp = () => setIsLoggedIn(true);
   const handleLogout = () => {
+    // Clear stored auth tokens
+    authStorage.clear();
     setIsLoggedIn(false);
     setAuthView('login');
     setActiveTab('dashboard');
